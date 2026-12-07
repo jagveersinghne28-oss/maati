@@ -1,19 +1,31 @@
-# Render blueprint: API as a Python web service; deploy the frontend to Vercel/Netlify/Cloudflare Pages.
+# One Render web service: builds the React app, then FastAPI serves both /api/* and the built UI.
+# Values marked sync:false are entered once in the Render dashboard (never committed).
 services:
   - type: web
-    name: maati-api
+    name: maati
     runtime: python
-    rootDir: backend
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers
+    buildCommand: pip install -r backend/requirements.txt && cd frontend && npm ci && npm run build
+    preDeployCommand: cd backend && python scripts/migrate.py
+    startCommand: cd backend && uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="*"
     healthCheckPath: /api/health
     envVars:
       - { key: APP_ENV, value: production }
+      - { key: NODE_VERSION, value: "22" }
+      # backend (secret)
       - { key: DATABASE_URL, sync: false }
       - { key: SUPABASE_URL, sync: false }
       - { key: SUPABASE_PUBLISHABLE_KEY, sync: false }
-      - { key: CORS_ORIGINS, sync: false }
-      - { key: SITE_URL, sync: false }
+      - { key: SUPABASE_SERVICE_ROLE_KEY, sync: false }
       - { key: RAZORPAY_KEY_ID, sync: false }
       - { key: RAZORPAY_KEY_SECRET, sync: false }
       - { key: RAZORPAY_WEBHOOK_SECRET, sync: false }
+      - { key: SITE_URL, sync: false }          # https://<your-service>.onrender.com
+      - { key: CORS_ORIGINS, sync: false }      # same URL (only needed if a separate frontend host is added later)
+      - { key: FREE_SHIPPING_THRESHOLD, value: "2500" }
+      - { key: FLAT_SHIPPING_FEE, value: "149" }
+      - { key: COD_MAX_ORDER_VALUE, value: "10000" }
+      # frontend (public; baked in at build time). Leave VITE_API_URL unset: the UI calls /api on the same origin.
+      - { key: VITE_SITE_URL, sync: false }
+      - { key: VITE_SUPABASE_URL, sync: false }
+      - { key: VITE_SUPABASE_PUBLISHABLE_KEY, sync: false }
+      - { key: VITE_RAZORPAY_KEY_ID, sync: false }

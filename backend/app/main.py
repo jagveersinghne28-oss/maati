@@ -1,9 +1,10 @@
 import logging
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -28,10 +29,15 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_list, allow_crede
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     resp = await call_next(request)
+    cc = resp.headers.get("cache-control")
     resp.headers.update({
         "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "strict-origin-when-cross-origin",
-        "Cache-Control": "no-store" if request.url.path.startswith(("/api/me", "/api/orders", "/api/payments", "/api/admin")) else "public, max-age=30",
+        "Cache-Control": ("no-store" if request.url.path.startswith(("/api/me", "/api/orders", "/api/payments", "/api/admin"))
+                          else "public, max-age=31536000, immutable" if request.url.path.startswith(("/assets/", "/img/"))
+                          else "public, max-age=30"),
     })
+    if cc:
+        resp.headers["Cache-Control"] = cc
     return resp
 
 
@@ -43,3 +49,16 @@ async def unhandled(request: Request, exc: Exception):
 
 for r in (catalog.router, orders.router, account.router, studio.router, misc.router, admin.router):
     app.include_router(r)
+
+
+# ---- Serve the built storefront (frontend/dist) from the same service, with SPA fallback -----------------
+DIST = (Path(__file__).resolve().parents[2] / "frontend" / "dist")
+if (DIST / "index.html").is_file():
+    @app.get("/{path:path}", include_in_schema=False)
+    async def spa(path: str):
+        if path == "api" or path.startswith("api/"):
+            return JSONResponse({"detail": "Not found"}, status_code=404)
+        f = (DIST / path).resolve()
+        if path and f.is_file() and f.is_relative_to(DIST):
+            return FileResponse(f)
+        return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache"})
